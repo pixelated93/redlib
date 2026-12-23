@@ -316,9 +316,17 @@
 
 	{% call poll(post) %}
 
+	
 	<div class="post_footer">
-		<a href="{{ post.permalink }}" class="post_comments" title="{{ post.comments.1 }} {% if post.comments.1 == "1" %}comment{% else %}comments{% endif %}">{{ post.comments.0 }} {% if post.comments.1 == "1" %}comment{% else %}comments{% endif %}</a>
+	    <a href="{{ post.permalink }}" class="post_comments" title="{{ post.comments.1 }} {% if post.comments.1 == "1" %}comment{% else %}comments{% endif %}">{{ post.comments.0 }} {% if post.comments.1 == "1" %}comment{% else %}comments{% endif %}</a>
+	
+	    {% if post.media.download_name != "" && (post.post_type == "image" || post.post_type == "video" || post.post_type == "gif") %}
+	    <a href="{{ post.media.url }}" download="{{ post.media.download_name }}" class="post_download">
+	        ⬇ Download
+	    </a>
+	    {% endif %}
 	</div>
+
 </div>
 {%- endmacro %}
 
