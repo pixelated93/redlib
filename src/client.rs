@@ -75,10 +75,10 @@ impl Resolve for RedditDnsResolver {
 
 pub fn build_client() -> WreqClient {
 	// Keeping this list short to aid in privacy.
-	// The more emulations, the more unique a fingerprint each instance has.
-	// But some emulations should increase evasiveness.
-	let emulation = [Profile::Chrome145, Profile::Firefox147];
-	let emulation_platform = [Platform::Android, Platform::Windows];
+	// Use established desktop browser profiles instead of the newer profiles
+	// that Reddit may reject with a network-security 403.
+	let emulation = [Profile::Chrome131, Profile::Safari18_5];
+	let emulation_platform = [Platform::Windows, Platform::MacOS];
 
 	let rand = fastrand::usize(..);
 	let emulation = Emulation::builder()
