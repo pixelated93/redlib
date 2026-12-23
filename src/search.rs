@@ -1,3 +1,4 @@
+
 #![allow(clippy::cmp_owned)]
 use crate::utils::{self, catch_random, error, filter_posts, format_num, format_url, get_filters, param, redirect, setting, setting_or_default, template, val, Post, Preferences};
 use crate::{
@@ -9,6 +10,7 @@ use askama::Template;
 use hyper::{Body, Request, Response};
 use regex::Regex;
 use std::sync::LazyLock;
+use url::form_urlencoded;
 
 // STRUCTS
 struct SearchParams {
@@ -21,7 +23,6 @@ struct SearchParams {
 	typed: String,
 }
 
-// STRUCTS
 struct Subreddit {
 	name: String,
 	url: String,
@@ -39,31 +40,51 @@ struct SearchTemplate {
 	params: SearchParams,
 	prefs: Preferences,
 	url: String,
-	/// Whether the subreddit itself is filtered.
 	is_filtered: bool,
-	/// Whether all fetched posts are filtered (to differentiate between no posts fetched in the first place,
-	/// and all fetched posts being filtered).
 	all_posts_filtered: bool,
-	/// Whether all posts were hidden because they are NSFW (and user has disabled show NSFW)
 	all_posts_hidden_nsfw: bool,
 	no_posts: bool,
 }
 
-/// Regex matched against search queries to determine if they are reddit urls.
-static REDDIT_URL_MATCH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^https?://([^\./]+\.)*reddit.com/").unwrap());
+static REDDIT_URL_MATCH: LazyLock<Regex> =
+	LazyLock::new(|| Regex::new(r"^https?://([^\./]+\.)*reddit.com/").unwrap());
 
 // SERVICES
 pub async fn find(req: Request<Body>) -> Result<Response<Body>, String> {
-	// This ensures that during a search, no NSFW posts are fetched at all
 	let search_nsfw = setting_or_default(&req, "search_nsfw", "sfw".to_string());
-	
+
+	let sub = req.param("sub").unwrap_or_default();
+
+	// Popular and All are feeds, not real subreddits. Reddit's search
+	// endpoint for these feeds is the global /search endpoint.
+	let global_feed = sub == "popular" || sub == "all";
+
 	let nsfw_results = if search_nsfw != "sfw" && !utils::sfw_only() {
-	    "&include_over_18=on"
+		"&include_over_18=on"
 	} else {
-	    ""
+		""
 	};
-	let uri_path = req.uri().path().replace("+", "%2B");
-	let path = format!("{}.json?{}{}&raw_json=1", uri_path, req.uri().query().unwrap_or_default(), nsfw_results);
+
+	let uri_path = if global_feed {
+		"/search".to_string()
+	} else {
+		req.uri().path().replace("+", "%2B")
+	};
+
+	// Do not send restrict_sr when searching from Popular or All.
+	let query_pairs = form_urlencoded::parse(
+		req.uri().query().unwrap_or_default().as_bytes(),
+	)
+	.filter(|(key, _)| !(global_feed && key == "restrict_sr"))
+	.map(|(key, value)| (key.into_owned(), value.into_owned()))
+	.collect::<Vec<_>>();
+
+	let query_string = form_urlencoded::Serializer::new(String::new())
+		.extend_pairs(query_pairs)
+		.finish();
+
+	let path = format!("{}.json?{}{}&raw_json=1", uri_path, query_string, nsfw_results);
+
 	let mut query = param(&path, "q").unwrap_or_default();
 	query = REDDIT_URL_MATCH.replace(&query, "").to_string();
 
@@ -83,19 +104,16 @@ pub async fn find(req: Request<Body>) -> Result<Response<Body>, String> {
 		return Ok(redirect(&format!("/user{}", &query[1..])));
 	}
 
-	let sub = req.param("sub").unwrap_or_default();
 	let quarantined = can_access_quarantine(&req, &sub);
-	// Handle random subreddits
+
 	if let Ok(random) = catch_random(&sub, "/find").await {
 		return Ok(random);
 	}
 
 	let typed = param(&path, "type").unwrap_or_default();
-
 	let sort = param(&path, "sort").unwrap_or_else(|| "relevance".to_string());
 	let filters = get_filters(&req);
 
-	// If search is not restricted to this subreddit, show other subreddits in search results
 	let subreddits = if param(&path, "restrict_sr").is_none() {
 		let mut subreddits = search_subreddits(&query, &typed).await;
 		subreddits.retain(|s| !filters.contains(s.name.as_str()));
@@ -106,7 +124,6 @@ pub async fn find(req: Request<Body>) -> Result<Response<Body>, String> {
 
 	let url = String::from(req.uri().path_and_query().map_or("", |val| val.as_str()));
 
-	// If all requested subs are filtered, we don't need to fetch posts.
 	if sub.split('+').all(|s| filters.contains(s)) {
 		Ok(template(&SearchTemplate {
 			posts: Vec::new(),
@@ -131,22 +148,29 @@ pub async fn find(req: Request<Body>) -> Result<Response<Body>, String> {
 	} else {
 		match Post::fetch(&path, quarantined).await {
 			Ok((mut posts, after)) => {
-			    // Apply the user's search-content preference.
-			    if !utils::sfw_only() {
-			        match search_nsfw.as_str() {
-			            "sfw" => posts.retain(|post| !post.flags.nsfw),
-			            "nsfw" => posts.retain(|post| post.flags.nsfw),
-			            "all" => {}
-			            _ => posts.retain(|post| !post.flags.nsfw),
-			        }
-			    } else {
-			        // The server's SFW-only setting always takes priority.
-			        posts.retain(|post| !post.flags.nsfw);
-			    }
-			
-			    let (_, all_posts_filtered) = filter_posts(&mut posts, &filters);
+				// Apply the user's search-content preference.
+				if !utils::sfw_only() {
+					match search_nsfw.as_str() {
+						"sfw" => posts.retain(|post| !post.flags.nsfw),
+						"nsfw" => posts.retain(|post| post.flags.nsfw),
+						"all" => {}
+						_ => posts.retain(|post| !post.flags.nsfw),
+					}
+				} else {
+					// The server's SFW-only setting always takes priority.
+					posts.retain(|post| !post.flags.nsfw);
+				}
+
+				let (_, all_posts_filtered) = filter_posts(&mut posts, &filters);
 				let no_posts = posts.is_empty();
-				let all_posts_hidden_nsfw = !no_posts && (posts.iter().all(|p| p.flags.nsfw) && setting(&req, "show_nsfw") != "on");
+
+				// NSFW-only search is allowed to display NSFW results even
+				// when the separate global Show NSFW posts setting is off.
+				let all_posts_hidden_nsfw = !no_posts
+					&& posts.iter().all(|p| p.flags.nsfw)
+					&& setting(&req, "show_nsfw") != "on"
+					&& search_nsfw != "nsfw";
+
 				Ok(template(&SearchTemplate {
 					posts,
 					subreddits,
@@ -170,7 +194,6 @@ pub async fn find(req: Request<Body>) -> Result<Response<Body>, String> {
 			}
 			Err(msg) => {
 				if msg == "quarantined" || msg == "gated" {
-					let sub = req.param("sub").unwrap_or_default();
 					Ok(quarantine(&req, sub, &msg))
 				} else {
 					error(req, &msg).await
@@ -182,25 +205,27 @@ pub async fn find(req: Request<Body>) -> Result<Response<Body>, String> {
 
 async fn search_subreddits(q: &str, typed: &str) -> Vec<Subreddit> {
 	let limit = if typed == "sr_user" { "50" } else { "3" };
-	let subreddit_search_path = format!("/subreddits/search.json?q={}&limit={limit}", q.replace(' ', "+"));
+	let subreddit_search_path =
+		format!("/subreddits/search.json?q={}&limit={limit}", q.replace(' ', "+"));
 
-	// Send a request to the url
 	json(subreddit_search_path, false).await.unwrap_or_default()["data"]["children"]
 		.as_array()
 		.map(ToOwned::to_owned)
 		.unwrap_or_default()
 		.iter()
 		.map(|subreddit| {
-			// For each subreddit from subreddit list
-			// Fetch subreddit icon either from the community_icon or icon_img value
-			let icon = subreddit["data"]["community_icon"].as_str().map_or_else(|| val(subreddit, "icon_img"), ToString::to_string);
+			let icon = subreddit["data"]["community_icon"]
+				.as_str()
+				.map_or_else(|| val(subreddit, "icon_img"), ToString::to_string);
 
 			Subreddit {
 				name: val(subreddit, "display_name"),
 				url: val(subreddit, "url"),
 				icon: format_url(&icon),
 				description: val(subreddit, "public_description"),
-				subscribers: format_num(subreddit["data"]["subscribers"].as_f64().unwrap_or_default() as i64),
+				subscribers: format_num(
+					subreddit["data"]["subscribers"].as_f64().unwrap_or_default() as i64,
+				),
 			}
 		})
 		.collect::<Vec<Subreddit>>()
