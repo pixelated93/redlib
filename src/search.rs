@@ -1,5 +1,5 @@
 #![allow(clippy::cmp_owned)]
-use crate::utils::{self, catch_random, error, filter_posts, format_num, format_url, get_filters, param, redirect, setting, template, val, Post, Preferences};
+use crate::utils::{self, catch_random, error, filter_posts, format_num, format_url, get_filters, param, redirect, setting, setting_or_default, template, val, Post, Preferences};
 use crate::{
 	client::json,
 	server::RequestExt,
@@ -55,10 +55,12 @@ static REDDIT_URL_MATCH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^https?
 // SERVICES
 pub async fn find(req: Request<Body>) -> Result<Response<Body>, String> {
 	// This ensures that during a search, no NSFW posts are fetched at all
-	let nsfw_results = if setting(&req, "show_nsfw") == "on" && !utils::sfw_only() {
-		"&include_over_18=on"
+	let search_nsfw = setting_or_default(&req, "search_nsfw", "sfw".to_string());
+	
+	let nsfw_results = if search_nsfw != "sfw" && !utils::sfw_only() {
+	    "&include_over_18=on"
 	} else {
-		""
+	    ""
 	};
 	let uri_path = req.uri().path().replace("+", "%2B");
 	let path = format!("{}.json?{}{}&raw_json=1", uri_path, req.uri().query().unwrap_or_default(), nsfw_results);
@@ -129,7 +131,20 @@ pub async fn find(req: Request<Body>) -> Result<Response<Body>, String> {
 	} else {
 		match Post::fetch(&path, quarantined).await {
 			Ok((mut posts, after)) => {
-				let (_, all_posts_filtered) = filter_posts(&mut posts, &filters);
+			    // Apply the user's search-content preference.
+			    if !utils::sfw_only() {
+			        match search_nsfw.as_str() {
+			            "sfw" => posts.retain(|post| !post.flags.nsfw),
+			            "nsfw" => posts.retain(|post| post.flags.nsfw),
+			            "all" => {}
+			            _ => posts.retain(|post| !post.flags.nsfw),
+			        }
+			    } else {
+			        // The server's SFW-only setting always takes priority.
+			        posts.retain(|post| !post.flags.nsfw);
+			    }
+			
+			    let (_, all_posts_filtered) = filter_posts(&mut posts, &filters);
 				let no_posts = posts.is_empty();
 				let all_posts_hidden_nsfw = !no_posts && (posts.iter().all(|p| p.flags.nsfw) && setting(&req, "show_nsfw") != "on");
 				Ok(template(&SearchTemplate {
