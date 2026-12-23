@@ -618,7 +618,7 @@ pub struct Params {
 }
 
 #[derive(Default, Serialize, Deserialize, Debug, PartialEq, Eq)]
-#[revisioned(revision = 1)]
+#[revisioned(revision = 2)]
 pub struct Preferences {
 	#[revision(start = 1)]
 	#[serde(skip_serializing, skip_deserializing)]
@@ -635,6 +635,8 @@ pub struct Preferences {
 	pub blur_spoiler: String,
 	#[revision(start = 1)]
 	pub show_nsfw: String,
+	#[revision(start = 2)]
+    pub search_nsfw: String,
 	#[revision(start = 1)]
 	pub blur_nsfw: String,
 	#[revision(start = 1)]
@@ -710,6 +712,7 @@ impl Preferences {
 			wide: setting(req, "wide"),
 			blur_spoiler: setting(req, "blur_spoiler"),
 			show_nsfw: setting(req, "show_nsfw"),
+			search_nsfw: setting_or_default(req, "search_nsfw", "sfw".to_string()),
 			hide_sidebar_and_summary: setting(req, "hide_sidebar_and_summary"),
 			blur_nsfw: setting(req, "blur_nsfw"),
 			use_hls: setting(req, "use_hls"),
@@ -1522,6 +1525,7 @@ mod tests {
 			wide: "on".to_owned(),
 			blur_spoiler: "on".to_owned(),
 			show_nsfw: "off".to_owned(),
+			search_nsfw: "sfw".to_owned(),
 			blur_nsfw: "on".to_owned(),
 			hide_hls_notification: "off".to_owned(),
 			video_quality: "best".to_owned(),
@@ -1540,7 +1544,7 @@ mod tests {
 		};
 		let urlencoded = serde_urlencoded::to_string(prefs).expect("Failed to serialize Prefs");
 
-		assert_eq!(urlencoded, "theme=laserwave&front_page=default&layout=compact&wide=on&blur_spoiler=on&show_nsfw=off&blur_nsfw=on&hide_hls_notification=off&video_quality=best&hide_sidebar_and_summary=off&use_hls=on&autoplay_videos=on&fixed_navbar=on&disable_visit_reddit_confirmation=on&comment_sort=confidence&post_sort=top&subscriptions=memes%2Bmildlyinteresting&filters=&hide_awards=off&hide_score=off&remove_default_feeds=off");
+		assert_eq!(urlencoded, "theme=laserwave&front_page=default&layout=compact&wide=on&blur_spoiler=on&show_nsfw=off&search_nsfw=sfw&blur_nsfw=on&hide_hls_notification=off&video_quality=best&hide_sidebar_and_summary=off&use_hls=on&autoplay_videos=on&fixed_navbar=on&disable_visit_reddit_confirmation=on&comment_sort=confidence&post_sort=top&subscriptions=memes%2Bmildlyinteresting&filters=&hide_awards=off&hide_score=off&remove_default_feeds=off");
 	}
 
 	#[test]
