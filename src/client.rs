@@ -239,38 +239,48 @@ pub async fn proxy(req: HyperRequest<Body>, format: &str) -> Result<HyperRespons
 }
 
 fn reddit_get(path: String, quarantine: bool) -> Boxed<Result<WreqResponse, String>> {
-	let path_without_query = path.split('?').next().unwrap_or(&path);
+    let path_without_query = path.split('?').next().unwrap_or(&path);
 
-	let is_search_request =
-		path_without_query == "/search.json"
-		|| path_without_query == "/subreddits/search.json"
-		|| path_without_query.ends_with("/search.json");
+    let is_search_request =
+        path_without_query == "/search.json"
+        || path_without_query == "/search/.json"
+        || path_without_query == "/subreddits/search.json"
+        || path_without_query.ends_with("/search.json")
+        || path_without_query.ends_with("/search/.json");
 
-	if is_search_request {
-		let api_path = if let Some((route, query)) = path.split_once('?') {
-			format!("{}?{}", route.strip_suffix(".json").unwrap_or(route), query)
-		} else {
-			path.strip_suffix(".json").unwrap_or(&path).to_string()
-		};
+    if is_search_request {
+        let api_path = if let Some((route, query)) = path.split_once('?') {
+            let route = route
+                .strip_suffix("/.json")
+                .or_else(|| route.strip_suffix(".json"))
+                .unwrap_or(route);
 
-		request(
-			&Method::GET,
-			api_path,
-			true,
-			quarantine,
-			REDDIT_API_URL_BASE,
-			REDDIT_API_URL_BASE_HOST,
-		)
-	} else {
-		request(
-			&Method::GET,
-			path,
-			true,
-			quarantine,
-			REDDIT_URL_BASE,
-			REDDIT_URL_BASE_HOST,
-		)
-	}
+            format!("{}?{}", route, query)
+        } else {
+            path.strip_suffix("/.json")
+                .or_else(|| path.strip_suffix(".json"))
+                .unwrap_or(&path)
+                .to_string()
+        };
+
+        request(
+            &Method::GET,
+            api_path,
+            true,
+            quarantine,
+            REDDIT_API_URL_BASE,
+            REDDIT_API_URL_BASE_HOST,
+        )
+    } else {
+        request(
+            &Method::GET,
+            path,
+            true,
+            quarantine,
+            REDDIT_URL_BASE,
+            REDDIT_URL_BASE_HOST,
+        )
+    }
 }
 
 /// Makes a HEAD request to Reddit at `path, using the short URL base. This will not follow redirects.
