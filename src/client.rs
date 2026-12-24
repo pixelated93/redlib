@@ -22,7 +22,8 @@ use wreq_util::{Emulation, Platform, Profile};
 
 const REDDIT_URL_BASE: &str = "https://oauth.reddit.com";
 const REDDIT_URL_BASE_HOST: &str = "oauth.reddit.com";
-
+const REDDIT_API_URL_BASE: &str = "https://api.reddit.com";
+const REDDIT_API_URL_BASE_HOST: &str = "api.reddit.com";
 const REDDIT_SHORT_URL_BASE: &str = "https://redd.it";
 const REDDIT_SHORT_URL_BASE_HOST: &str = "redd.it";
 
@@ -238,10 +239,39 @@ pub async fn proxy(req: HyperRequest<Body>, format: &str) -> Result<HyperRespons
 		.map_err(|e| e.to_string())
 }
 
-/// Makes a GET request to Reddit at `path`. By default, this will honor HTTP
-/// 3xx codes Reddit returns and will automatically redirect.
 fn reddit_get(path: String, quarantine: bool) -> Boxed<Result<WreqResponse, String>> {
-	request(&Method::GET, path, true, quarantine, REDDIT_URL_BASE, REDDIT_URL_BASE_HOST)
+	let path_without_query = path.split('?').next().unwrap_or(&path);
+
+	let is_search_request =
+		path_without_query == "/search.json"
+		|| path_without_query == "/subreddits/search.json"
+		|| path_without_query.ends_with("/search.json");
+
+	if is_search_request {
+		let api_path = if let Some((route, query)) = path.split_once('?') {
+			format!("{}?{}", route.strip_suffix(".json").unwrap_or(route), query)
+		} else {
+			path.strip_suffix(".json").unwrap_or(&path).to_string()
+		};
+
+		request(
+			&Method::GET,
+			api_path,
+			true,
+			quarantine,
+			REDDIT_API_URL_BASE,
+			REDDIT_API_URL_BASE_HOST,
+		)
+	} else {
+		request(
+			&Method::GET,
+			path,
+			true,
+			quarantine,
+			REDDIT_URL_BASE,
+			REDDIT_URL_BASE_HOST,
+		)
+	}
 }
 
 /// Makes a HEAD request to Reddit at `path, using the short URL base. This will not follow redirects.
