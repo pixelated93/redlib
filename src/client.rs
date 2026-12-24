@@ -77,7 +77,6 @@ impl Resolve for RedditDnsResolver {
 pub fn build_client() -> WreqClient {
 	// Keeping this list short to aid in privacy.
 	// Use established desktop browser profiles instead of the newer profiles
-	// that Reddit may reject with a network-security 403.
 	let emulation = [Profile::Chrome131, Profile::Safari18_5];
 	let emulation_platform = [Platform::Windows, Platform::MacOS];
 
